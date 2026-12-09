@@ -13,7 +13,7 @@ repository or in the port; everything game-specific is made on the device from t
 | `port/` | the PortMaster launcher and the first-launch `setup` script |
 | `tools/` | build scripts for the kit compiler, the kit and the splash |
 
-The kit (`hmkit.squashfs`, about 25 MB) holds `hmlift`, `libhmrt.so`, one multi-call clang + lld 18.1.8 binary
+The kit (`hmkit.squashfs`, about 34 MB, gzip so every CFW kernel can mount it) holds `hmlift`, `libhmrt.so`, one multi-call clang + lld 18.1.8 binary
 (AArch64 only, static, PGO + ThinLTO) and the few Debian bullseye glibc/libgcc files a link needs. `tools/kit_guard.sh`
 fails the kit build if lifted code, objects built from it or game files are inside.
 

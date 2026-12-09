@@ -72,8 +72,8 @@ sed -n '/^This software is available under 2 licenses/,$p' "$RT/third_party/stb_
 # --- guard, then pack ---------------------------------------------------------------------------------------
 bash "$X/tools/kit_guard.sh" "$K" "${GAMEDIR:-}"
 rm -f "$SQ"
-# xz, 256 KB blocks: the Smart Pro kernel (4.9) gets I/O errors on xz images with 512 KB or 1 MB blocks (tools/squashfs_variants.sh).
-mksquashfs "$K" "$SQ" -all-root -noappend -quiet -comp xz -b 256K
+# gzip, 1 MB blocks: dArkOS kernels (4.4) have no xz squashfs support; the Smart Pro kernel (4.9) reads gzip 1M (tools/squashfs_variants.sh).
+mksquashfs "$K" "$SQ" -all-root -noappend -quiet -comp gzip -Xcompression-level 9 -b 1M
 du -sh "$K" "$SQ"
 echo "glibc needed by hmlift: $(aarch64-linux-gnu-objdump -T "$K/bin/hmlift" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)," \
      "libhmrt: $(aarch64-linux-gnu-objdump -T "$K/lib/libhmrt.so" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
