@@ -13,7 +13,7 @@ repository or in the port; everything game-specific is made on the device from t
 | `port/` | the PortMaster launcher and the first-launch `setup` script |
 | `tools/` | build scripts for the kit compiler, the kit and the splash |
 
-The kit (`hmkit.squashfs`, about 34 MB, gzip so every CFW kernel can mount it) holds `hmlift`, `libhmrt.so`, one multi-call clang + lld 18.1.8 binary
+The kit (`hmkit.tar.xz`, about 21 MB; setup unpacks it with PortMaster's own 7zzs, so no mount or root is needed, then deletes it) holds `hmlift`, `libhmrt.so`, one multi-call clang + lld 18.1.8 binary
 (AArch64 only, static, PGO + ThinLTO) and the few Debian bullseye glibc/libgcc files a link needs. `tools/kit_guard.sh`
 fails the kit build if lifted code, objects built from it or game files are inside.
 
@@ -26,7 +26,7 @@ variables that override them (`SYSROOT`, `LLVM_SRC`, `KITCC`, `WORK`).
 ### 1. Host packages and Rust
 
 ```bash
-sudo apt-get install clang lld llvm ninja-build cmake python3 curl patch squashfs-tools \
+sudo apt-get install clang lld llvm ninja-build cmake python3 curl patch xz-utils \
      binutils-aarch64-linux-gnu debootstrap qemu-user-static
 curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y
 . ~/.cargo/env && rustup target add aarch64-unknown-linux-gnu
@@ -68,11 +68,11 @@ bash tools/clang_stage2_driver.sh pgo                          # -> ~/kitcc/stag
 ### 6. Kit and splash
 
 ```bash
-GAMEDIR=/path/to/game/folder bash tools/build_kit.sh   # -> ~/hotline/hmkit.squashfs (GAMEDIR: checks no game file got in)
+GAMEDIR=/path/to/game/folder bash tools/build_kit.sh   # -> ~/hotline/hmkit.tar.xz (GAMEDIR: checks no game file got in)
 bash tools/build_splash.sh ~/hotline/hmsplash
 ```
 
-The port folder is then `hotlinemiami/` with `hmkit.squashfs`, `tools/setup` and `tools/hmsplash`, next to
+The port folder is then `hotlinemiami/` with `hmkit.tar.xz`, `tools/setup` and `tools/hmsplash`, next to
 `Hotline Miami.sh`.
 
 ## License

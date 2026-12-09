@@ -7,12 +7,12 @@
 # The player's binary becomes work/gen (LLVM IR, gzip) on the device; `hmlift build` compiles and links it there.
 # The kit build fails if tools/kit_guard.sh finds generated game code or game files in the kit.
 #
-#   bash build_kit.sh        -> $WORK/kit + $WORK/hmkit.squashfs   (GAMEDIR: game folder for kit_guard's file check)
+#   bash build_kit.sh        -> $WORK/kit + $WORK/hmkit.tar.xz   (GAMEDIR: game folder for kit_guard's file check)
 set -e
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 RT="$X/runtime"; S=$SYSROOT
 K=${KIT:-$WORK/kit}
-SQ=${KITSQ:-$WORK/hmkit.squashfs}
+KITXZ=${KITXZ:-$WORK/hmkit.tar.xz}
 rm -rf "$K"; mkdir -p "$K"/{bin,tc/bin,sysroot,lib}
 
 # --- lifter ------------------------------------------------------------------------------------
@@ -28,7 +28,11 @@ aarch64-linux-gnu-strip "$K/bin/hmlift"
 KCC=$KITCC/stage2-driver/bin
 cp $KCC/llvm "$K/tc/bin/"
 aarch64-linux-gnu-strip "$K/tc/bin/llvm"
-ln -s llvm "$K/tc/bin/clang"; ln -s llvm "$K/tc/bin/ld.lld"
+# clang and ld.lld are the multi-call binary under another argv[0]. Wrappers, not symlinks: the kit is unpacked onto
+# the card, and exFAT/FAT cards cannot hold symlinks. clang finds ld.lld next to /proc/self/exe (tc/bin).
+for t in clang ld.lld; do printf '#!/bin/bash
+exec -a %s "${0%%/*}/llvm" "$@"
+' $t > "$K/tc/bin/$t"; chmod 755 "$K/tc/bin/$t"; done
 
 # --- sysroot: link pieces only ----------------------------------------------------------------------
 L=usr/lib/aarch64-linux-gnu; G=usr/lib/gcc/aarch64-linux-gnu/10
@@ -71,9 +75,12 @@ sed -n '/^This software is available under 2 licenses/,$p' "$RT/third_party/stb_
 
 # --- guard, then pack ---------------------------------------------------------------------------------------
 bash "$X/tools/kit_guard.sh" "$K" "${GAMEDIR:-}"
-rm -f "$SQ"
-# gzip, 1 MB blocks: dArkOS kernels (4.4) have no xz squashfs support; the Smart Pro kernel (4.9) reads gzip 1M (tools/squashfs_variants.sh).
-mksquashfs "$K" "$SQ" -all-root -noappend -quiet -comp gzip -Xcompression-level 9 -b 1M
-du -sh "$K" "$SQ"
+# tar.xz, unpacked on the device by PortMaster's own 7zzs (no mount: dArkOS 4.4 kernels have no xz squashfs, and a
+# mount needs root). No symlinks either (exFAT/FAT cards): the sysroot's .so links become copies of their targets.
+find "$K" -type l | while read -r l; do t=$(readlink -f "$l"); rm "$l"; cp "$t" "$l"; done
+[ -z "$(find "$K" -type l)" ] || { echo "kit: symlinks left" >&2; exit 1; }
+rm -f "$KITXZ"
+tar -cf - -C "$K" --owner=0 --group=0 --sort=name . | xz -9e -T3 > "$KITXZ"
+du -sh "$K" "$KITXZ"
 echo "glibc needed by hmlift: $(aarch64-linux-gnu-objdump -T "$K/bin/hmlift" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)," \
      "libhmrt: $(aarch64-linux-gnu-objdump -T "$K/lib/libhmrt.so" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"

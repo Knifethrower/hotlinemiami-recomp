@@ -197,7 +197,7 @@ static SDL_AudioDeviceID music_start(const char *path) {
 
 /* ---- progress from setup_log.txt ------------------------------------------------------------------------ */
 
-enum { PH_START, PH_LIFT, PH_COMPILE, PH_LINK, PH_DONE, PH_FAILED };
+enum { PH_START, PH_UNPACK, PH_LIFT, PH_COMPILE, PH_LINK, PH_DONE, PH_FAILED };
 typedef struct { int phase, done, total; char fail[160]; } Prog;
 
 static void scan_log(const char *log, long from, Prog *p) {
@@ -209,7 +209,8 @@ static void scan_log(const char *log, long from, Prog *p) {
     char *cr = strpbrk(line, "\r\n");
     if (cr) *cr = 0;
     int d, t;
-    if (strstr(line, "hmlift: lifting")) p->phase = PH_LIFT;
+    if (!strncmp(line, "Unpacking the build tools", 25)) p->phase = PH_UNPACK;
+    else if (strstr(line, "hmlift: lifting")) p->phase = PH_LIFT;
     else if (sscanf(line, "hmlift: compiling %d of %d", &d, &t) == 2) { p->phase = PH_COMPILE; p->total = t; p->done = t - d; }
     else if (sscanf(line, "hmlift: compiled %d/%d", &d, &t) == 2) { p->phase = PH_COMPILE; p->done = d; p->total = t; }
     else if (strstr(line, "hmlift: linking")) p->phase = PH_LINK;
@@ -223,6 +224,7 @@ static void scan_log(const char *log, long from, Prog *p) {
 /* Lifting about 10 % of the build, compiling 85 %, linking 5 %. */
 static float fraction(const Prog *p) {
   switch (p->phase) {
+  case PH_UNPACK: return .01f;
   case PH_LIFT: return .03f;
   case PH_COMPILE: return .10f + (p->total ? .85f * p->done / p->total : 0);
   case PH_LINK: return .96f;
@@ -308,6 +310,7 @@ int main(int argc, char **argv) {
     Uint32 el = (SDL_GetTicks() - t0) / 1000;
     switch (p.phase) {
     case PH_START: snprintf(line, sizeof line, "STARTING"); break;
+    case PH_UNPACK: snprintf(line, sizeof line, "UNPACKING THE BUILD TOOLS"); break;
     case PH_LIFT: snprintf(line, sizeof line, "READING THE GAME CODE"); break;
     case PH_COMPILE: snprintf(line, sizeof line, "COMPILING %d / %d", p.done, p.total); break;
     case PH_LINK: snprintf(line, sizeof line, "LINKING"); break;

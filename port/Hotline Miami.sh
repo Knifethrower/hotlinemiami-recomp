@@ -21,7 +21,7 @@ cd $GAMEDIR
 
 # First run: compile the game from the player's Linux files for this device, with a progress screen
 if [ ! -x "$GAMEDIR/bin/hotline" ]; then
-  bash "$GAMEDIR/tools/setup" "$GAMEDIR" "$ESUDO" > /dev/null 2>&1 &
+  bash "$GAMEDIR/tools/setup" "$GAMEDIR" "$controlfolder/7zzs.${DEVICE_ARCH}" > /dev/null 2>&1 &
   SETUP=$!
   nice -n 10 "$GAMEDIR/tools/hmsplash" "$GAMEDIR/gamedata" "$GAMEDIR/setup_log.txt" $SETUP
   wait $SETUP || { pm_finish; exit 1; }
