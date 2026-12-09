@@ -1,0 +1,11 @@
+--- a/stb_vorbis.c	2026-12-09 02:05:20.533534000 -0500
++++ b/stb_vorbis.c	2026-12-09 02:05:20.587186700 -0500
+@@ -2086,7 +2086,7 @@
+    if (rtype == 0) {
+       int step = n / book->dimensions;
+       for (k=0; k < step; ++k)
+-         if (!codebook_decode_step(f, book, target+offset+k, n-offset-k, step))
++         if (!codebook_decode_step(f, book, target+offset+k, book->dimensions, step)) // residue type 0: decode the full vector length (was n-offset-k)
+             return FALSE;
+    } else {
+       for (k=0; k < n; ) {

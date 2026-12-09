@@ -1,0 +1,31 @@
+#!/bin/bash
+# First-run build: the player's own Hotline binary -> lifted C -> compiled and linked on this device.
+#   bash setup <GAMEDIR> <ESUDO>   (no .sh on purpose: only the launcher may carry .sh in the zip)
+# GAMEDIR holds hmkit.squashfs, gamedata/ (the player's GOG files); the result is GAMEDIR/bin/hotline.
+# On success the kit (hmkit.squashfs) and work/ are deleted; only bin/ stays.
+# Resumable: an interrupted build continues from its last finished file.
+GAMEDIR="$1"; ESUDO="$2"
+KITSQ="$GAMEDIR/hmkit.squashfs"
+KIT=/tmp/hmkit
+WORK="$GAMEDIR/work"
+BIN="$GAMEDIR/bin"
+LOG="$GAMEDIR/setup_log.txt"
+
+fail() { echo "SETUP FAILED: $1" | tee -a "$LOG"; $ESUDO umount "$KIT" 2>/dev/null; exit 1; }
+
+[ -f "$GAMEDIR/gamedata/Hotline" ] || fail "gamedata/Hotline not found: copy the GOG Linux game files into gamedata/."
+[ -f "$KITSQ" ] || fail "hmkit.squashfs missing."
+
+mkdir -p "$KIT" "$WORK" "$BIN"
+# (no `mountpoint` on Knulli: check /proc/mounts)
+grep -q " $KIT " /proc/mounts || $ESUDO mount -t squashfs -o loop,ro "$KITSQ" "$KIT" || fail "Could not mount hmkit.squashfs."
+
+echo "Building Hotline Miami for this device (one time, resumable)..." | tee -a "$LOG"
+"$KIT/bin/hmlift" build "$KIT" "$GAMEDIR/gamedata/Hotline" "$WORK" "$BIN/hotline" 2>&1 | tee -a "$LOG"
+[ "${PIPESTATUS[0]}" = 0 ] || fail "build stopped (see setup_log.txt); run again to resume."
+
+cp "$KIT/lib/libhmrt.so" "$BIN/" || fail "could not copy libhmrt.so"
+$ESUDO umount "$KIT"
+# The kit is only needed for this build: free its space (a rebuild needs the port installed again).
+rm -rf "$WORK" "$KITSQ"
+echo "Build finished." | tee -a "$LOG"
