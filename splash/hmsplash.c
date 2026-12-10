@@ -324,7 +324,9 @@ int main(int argc, char **argv) {
       snprintf(left, sizeof left, "  -  ABOUT %d MIN LEFT", (rest + 59) / 60);
     }
     snprintf(line, sizeof line, p.phase >= PH_DONE ? "%u:%02u" : "ONE-TIME STEP  -  %u:%02u%s", el / 60, el % 60, left);
-    text(r, line, ww / 2, (int)(wh * .86f), sc * .6f, 150, 150, 170);
+    float bs = sc * .8f;   /* same size as the line above; shrink only if it would not fit the width */
+    if (text_w(line, bs) > ww * .94f) bs *= ww * .94f / text_w(line, bs);
+    text(r, line, ww / 2, (int)(wh * .85f), bs, 200, 200, 215);
     SDL_RenderPresent(r);
     SDL_Delay(250);
   }
