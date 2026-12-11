@@ -12,6 +12,7 @@
 #include <SDL2/SDL.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -216,6 +217,55 @@ void hm_vpad_sdl_event(const SDL_Event *ev) {
   pthread_mutex_unlock(&lk);
 }
 
+/* Devices with fewer than two sticks (HM_AIM_MOVE=1, set by the launcher from PortMaster's ANALOG_STICKS):
+ * the right stick is made from the walking direction (d-pad or left stick), so the player aims where they
+ * walk. Holding L1 keeps the last aim while walking (strafe); L1 is not passed to the game in this mode (L2
+ * still picks up: the game reads LB or LT for that). The game walks only on the left stick (the hat is for
+ * menus), so the d-pad also drives the left stick while that stick is idle. PC test: the aim ignores a right
+ * stick at 20000 and follows one at full length.
+ * Turning on the spot: a d-pad press from rest toward a new direction only turns for the first TURN_MS, so a
+ * short tap turns without walking; held longer it walks. A press in the direction already faced walks at once. */
+#define AIM_MAG 32767   /* right-stick length fed to the game (HM_AIM_MAG overrides, for tuning) */
+#define TURN_MS 150     /* HM_TURN_MS overrides */
+static int aim_move = -1, aim_mag, turn_ms, dpad_was, turn_only;
+static Uint32 dpad_t0;
+static s16 aim_x, aim_y;
+static void aim_from_move(s16 *b, s16 *a) {
+  if (aim_move < 0) {
+    const char *e = getenv("HM_AIM_MOVE"), *m = getenv("HM_AIM_MAG");
+    aim_move = e && *e == '1';
+    aim_mag = m ? atoi(m) : AIM_MAG;
+    const char *t = getenv("HM_TURN_MS");
+    turn_ms = t ? atoi(t) : TURN_MS;
+    if (aim_move) fprintf(stderr, "hm: pad: aim follows movement (L1 holds aim), length %d\n", aim_mag);
+  }
+  if (!aim_move) return;
+  int hold = b[4];
+  b[4] = 0;
+  float x = a[0], y = a[1];                                   /* the left stick, else the d-pad */
+  int dpad = 0;
+  if (x * x + y * y < 9000.f * 9000.f) {
+    x = a[6]; y = a[7];
+    if (x && y) { x *= .7071f; y *= .7071f; }
+    dpad = x || y;
+    a[0] = (s16)x; a[1] = (s16)y;
+    if (dpad && !dpad_was) {                                  /* press from rest: turn first unless already facing */
+      float l = sqrtf(x * x + y * y), al = sqrtf((float)aim_x * aim_x + (float)aim_y * aim_y);
+      turn_only = !hold && !(al > 0 && (x * aim_x + y * aim_y) / (l * al) > .99f);
+      dpad_t0 = SDL_GetTicks();
+    }
+    if (dpad && turn_only && SDL_GetTicks() - dpad_t0 < (Uint32)turn_ms) a[0] = a[1] = 0;
+  }
+  dpad_was = dpad;
+  if ((x || y) && !hold) {
+    float l = sqrtf(x * x + y * y);
+    aim_x = (s16)(x / l * aim_mag);
+    aim_y = (s16)(y / l * aim_mag);
+  }
+  a[3] = aim_x;
+  a[4] = aim_y;
+}
+
 static void cur_state(s16 *b, s16 *a) {
   for (int i = 0; i < NBTN; i++) b[i] = gc ? SDL_GameControllerGetButton(gc, btn_sdl[i]) : 0;
   if (!gc) { memset(a, 0, NAX * sizeof *a); a[2] = a[5] = -32767; return; }
@@ -230,6 +280,7 @@ static void cur_state(s16 *b, s16 *a) {
        : SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) ? 32767 : 0;
   a[7] = SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_UP) ? -32767
        : SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_DOWN) ? 32767 : 0;
+  aim_from_move(b, a);
 }
 
 /* /proc/bus/input/devices with only the virtual pad (the game looks up js0's event handler here) */

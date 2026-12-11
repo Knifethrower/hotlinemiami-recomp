@@ -35,6 +35,9 @@ mkdir -p "$XDG_DATA_HOME/HotlineMiami"
 export HM_GAME="$GAMEDIR/gamedata/Hotline"
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 
+# No right stick: the player aims where they walk (d-pad or stick); hold L1 to keep the aim (strafe)
+[ "${ANALOG_STICKS:-2}" -lt 2 ] && export HM_AIM_MOVE=1
+
 # The game only reads a pad named in hotline.cfg (its original launcher wrote this file)
 CFG="$XDG_DATA_HOME/HotlineMiami/hotline.cfg"
 [ -f "$CFG" ] || printf '4\r\nwidth=%s\r\nheight=%s\r\nwindowed=0\r\nlanguage=0\r\nalienware=0\r\nrumble=1\r\nvsync=1\r\ntriggerswap=0\r\njoystick=0' \
