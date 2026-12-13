@@ -23,7 +23,7 @@ typedef unsigned int u32;
 /* ---- game files -------------------------------------------------------------------------------------- */
 
 /* HotlineMiami_GL.wad: u32 header size, u32 count, per entry u32 name length, name, u32 size, u32 offset
- * (offsets count from header size + 4). */
+ * (the data starts at the header size value, the end of the table; offsets count from there). */
 static u8 *wad_read(const char *wad, const char *want, u32 *len) {
   FILE *f = fopen(wad, "rb");
   if (!f) return NULL;
@@ -38,7 +38,7 @@ static u8 *wad_read(const char *wad, const char *want, u32 *len) {
     if (fread(&size, 4, 1, f) != 1 || fread(&off, 4, 1, f) != 1) goto done;
     if (strcmp(name, want)) continue;
     out = malloc(size ? size : 1);
-    if (fseek(f, (long)hs + 4 + (long)off, SEEK_SET) || fread(out, 1, size, f) != size) { free(out); out = NULL; goto done; }
+    if (fseek(f, (long)hs + (long)off, SEEK_SET) || fread(out, 1, size, f) != size) { free(out); out = NULL; goto done; }
     *len = size;
     break;
   }
@@ -47,13 +47,11 @@ done:
   return out;
 }
 
-/* A Phyre texture keeps its pixels just before a 4-byte footer at the end of the file, rows bottom-up (GL order):
- * copy them top-down. (Footer size found by aligning the menu font's pixels with its glyph boxes.) */
-#define PHYRE_FOOTER 4
+/* A Phyre texture keeps its pixels at the very end of the file, rows bottom-up (GL order): copy them top-down. */
 static u8 *phyre_pixels(const u8 *file, u32 len, int w, int h, int bpp) {
   u32 need = (u32)(w * h * bpp);
-  if (len < need + PHYRE_FOOTER) return NULL;
-  const u8 *px = file + len - PHYRE_FOOTER - need;
+  if (len < need) return NULL;
+  const u8 *px = file + len - need;
   u8 *out = malloc(need);
   for (int y = 0; y < h; y++) memcpy(out + (size_t)y * w * bpp, px + (size_t)(h - 1 - y) * w * bpp, (size_t)w * bpp);
   return out;
@@ -235,19 +233,52 @@ static float fraction(const Prog *p) {
   }
 }
 
+/* ---- language picker after a finished build ------------------------------------------------------------
+ * The game reads its language only from hotline.cfg (the original Qt launcher was the only place to pick one).
+ * Numbers = the game's CLocalization::GetCurrentLanguage table: 1-7 by name, anything else English. (The wad's
+ * text tables list an empty "Italian" before Japanese; the game never reads it.) 8 = KOREAN: the fan patch puts its
+ * text in the English slot, so the launcher writes language=0 and marks conf/korean. The menu font is ASCII. */
+static const char *lang_names[] = { "ENGLISH", "FRENCH", "PORTUGUESE BR", "SPANISH", "RUSSIAN", "GERMAN", "POLISH",
+                                    "JAPANESE", "KOREAN" };
+#define NLANG 9
+#define LANG_ROWS 5
+enum { IN_NONE, IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT, IN_OK };
+static int stick_x, stick_y;   /* last left-stick direction, so a held stick moves once */
+static int pick_input(const SDL_Event *e) {
+  if (e->type == SDL_KEYDOWN) switch (e->key.keysym.sym) {
+    case SDLK_UP: return IN_UP; case SDLK_DOWN: return IN_DOWN; case SDLK_LEFT: return IN_LEFT;
+    case SDLK_RIGHT: return IN_RIGHT; case SDLK_RETURN: case SDLK_SPACE: return IN_OK; default: return IN_NONE; }
+  if (e->type == SDL_CONTROLLERBUTTONDOWN) switch (e->cbutton.button) {
+    case SDL_CONTROLLER_BUTTON_DPAD_UP: return IN_UP; case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return IN_DOWN;
+    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return IN_LEFT; case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return IN_RIGHT;
+    case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_START: return IN_OK; default: return IN_NONE; }
+  if (e->type == SDL_CONTROLLERAXISMOTION && e->caxis.axis <= SDL_CONTROLLER_AXIS_LEFTY) {
+    int v = e->caxis.value > 20000 ? 1 : e->caxis.value < -20000 ? -1 : 0, *last = e->caxis.axis ? &stick_y : &stick_x;
+    if (v == *last) return IN_NONE;
+    *last = v;
+    if (!v) return IN_NONE;
+    return e->caxis.axis ? (v < 0 ? IN_UP : IN_DOWN) : (v < 0 ? IN_LEFT : IN_RIGHT);
+  }
+  if (e->type == SDL_CONTROLLERDEVICEADDED) SDL_GameControllerOpen(e->cdevice.which);
+  return IN_NONE;
+}
+
 static volatile sig_atomic_t stop;
 static void on_term(int s) { (void)s; stop = 1; }
 
 int main(int argc, char **argv) {
-  if (argc < 4) { fprintf(stderr, "usage: hmsplash <gamedata> <setup_log.txt> <setup pid>\n"); return 2; }
+  if (argc < 4) { fprintf(stderr, "usage: hmsplash <gamedata> <setup_log.txt> <setup pid> [<language file> <current>]\n"); return 2; }
   const char *gd = argv[1], *log = argv[2];
   pid_t setup = (pid_t)atoi(argv[3]);
+  const char *lang_file = argc > 4 ? argv[4] : NULL;   /* after a finished build: the picked language= number goes here */
+  int sel = argc > 5 ? atoi(argv[5]) : 0, picking = 0;
+  if (sel < 0 || sel >= NLANG) sel = 0;
   signal(SIGTERM, on_term);
   signal(SIGINT, on_term);
   struct stat st;
   long from = stat(log, &st) ? 0 : (long)st.st_size;   /* the log is appended across runs: read only new lines */
 
-  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) { fprintf(stderr, "hmsplash: %s\n", SDL_GetError()); return 3; }
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER)) { fprintf(stderr, "hmsplash: %s\n", SDL_GetError()); return 3; }
   SDL_DisplayMode dm;
   int ww = 640, wh = 480;
   if (!SDL_GetDesktopDisplayMode(0, &dm)) { ww = dm.w; wh = dm.h; }
@@ -269,8 +300,22 @@ int main(int argc, char **argv) {
   int compile_d0 = -1, rc = 0, tick = 0, late_loaded = 0;
   while (!stop) {
     SDL_Event e;
-    while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) stop = 1;
-    if (tick++ % 2 == 0) {   /* the log every 500 ms */
+    while (SDL_PollEvent(&e)) {
+      if (e.type == SDL_QUIT) stop = 1;
+      int in = pick_input(&e);
+      if (!picking || end_at || !in) continue;
+      if (in == IN_UP && sel % LANG_ROWS) sel--;
+      else if (in == IN_DOWN && sel % LANG_ROWS < LANG_ROWS - 1 && sel + 1 < NLANG) sel++;
+      else if (in == IN_LEFT && sel >= LANG_ROWS) sel -= LANG_ROWS;
+      else if (in == IN_RIGHT && sel + LANG_ROWS < NLANG) sel += LANG_ROWS;
+      else if (in == IN_OK) {
+        FILE *f = fopen(lang_file, "w");
+        if (f) { fprintf(f, "%d\n", sel); fclose(f); }
+        fprintf(stderr, "hmsplash: language %d (%s)\n", sel, lang_names[sel]);
+        end_at = SDL_GetTicks() + 700; gain_target = 0;
+      }
+    }
+    if (!picking && tick++ % 2 == 0) {   /* the log every 500 ms */
       /* from the GOG installer, setup first unpacks the game files: take the logo, font and music once they are there */
       if (!late_loaded && !font_tex && !stat(wad, &st) && !stat(music, &st)) {   /* once: music_start keeps its file */
         late_loaded = 1;
@@ -281,7 +326,10 @@ int main(int argc, char **argv) {
       p = (Prog){ PH_START, 0, 0, "" };
       scan_log(log, from, &p);
       if (p.phase == PH_COMPILE && compile_d0 < 0) { compile_d0 = p.done; compile_t0 = SDL_GetTicks(); }
-      if (!end_at && p.phase == PH_DONE) { end_at = SDL_GetTicks() + 1500; gain_target = 0; }
+      if (!end_at && p.phase == PH_DONE) {
+        if (lang_file) picking = 1;   /* the music keeps playing until a language is picked */
+        else { end_at = SDL_GetTicks() + 1500; gain_target = 0; }
+      }
       if (!end_at && p.phase == PH_FAILED) { end_at = SDL_GetTicks() + 10000; gain_target = 0; rc = 1; }
       if (!end_at && setup > 0 && kill(setup, 0) && p.phase != PH_DONE) { end_at = SDL_GetTicks() + 1000; gain_target = 0; rc = 1; }
     }
@@ -296,6 +344,22 @@ int main(int argc, char **argv) {
       if (logo_h * s > wh * .42f) s = wh * .42f / logo_h;
       SDL_Rect d = { (int)((ww - logo_w * s) / 2), (int)(wh * .06f), (int)(logo_w * s), (int)(logo_h * s) };
       SDL_RenderCopy(r, logo_tex, NULL, &d);
+    }
+    if (picking) {   /* two columns of languages under the title, the picked one pink */
+      text(r, "CHOOSE A LANGUAGE", ww / 2, (int)(wh * .53f), sc, 255, 255, 255);
+      float ls = sc * .8f;
+      for (int i = 0; i < NLANG; i++) {
+        int cx = i < LANG_ROWS ? ww * 3 / 10 : ww * 7 / 10, cy = (int)(wh * (.63f + .056f * (i % LANG_ROWS)));
+        if (i == sel) text(r, lang_names[i], cx, cy, ls, 255, 40, 150);
+        else text(r, lang_names[i], cx, cy, ls, 0, 220, 230);
+      }
+      const char *hint = "D-PAD: CHOOSE    A: START";
+      float hs = sc * .7f;
+      if (text_w(hint, hs) > ww * .94f) hs *= ww * .94f / text_w(hint, hs);
+      text(r, hint, ww / 2, (int)(wh * .92f), hs, 200, 200, 215);
+      SDL_RenderPresent(r);
+      SDL_Delay(16);
+      continue;
     }
     int ty = (int)(wh * .55f);
     text(r, p.phase == PH_FAILED ? "SETUP FAILED" : p.phase == PH_DONE ? "READY" : "BUILDING THE GAME FOR THIS DEVICE",

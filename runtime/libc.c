@@ -161,8 +161,77 @@ static u32 new_file(FILE *f) {
 
 static int trace_io = -1;
 #define TIO(...) do { if (trace_io < 0) trace_io = getenv("HM_TRACE_IO") != NULL; if (trace_io) fprintf(stderr, __VA_ARGS__); } while (0)
+/* HM_WAD_OVERLAY=<wad>: the game's HotlineMiami_GL.wad with every entry the overlay wad also holds read from the
+ * overlay (Korean: the fan patch's fonts + text tables, tools/ko_overlay.py). The game gets a virtual file: the base
+ * wad with a rewritten table (same names, so the same length) and the overlay's data appended past the base end.
+ * Wad: u32 table end (= where entry data starts), u32 count, {u32 len, name, u32 size, u32 offset from table end}. */
+static int vw_b = -1, vw_o = -1;
+static char vw_path[4096];   /* the base wad as the game first named it */
+static u8 *vw_tab;          /* base bytes [0, vw_hs) with the rewritten table */
+static u32 vw_hs, vw_ohs;
+static s64 vw_bsize, vw_end;
+static pthread_once_t vw_once = PTHREAD_ONCE_INIT;
+static int vw_rd(int fd, void *b, u32 n, s64 at) { return pread(fd, b, n, at) == (ssize_t)n; }
+static void vw_init(void) {
+  const char *ov = getenv("HM_WAD_OVERLAY");
+  struct stat sb, so;
+  u32 oh[2], bh[2];
+  vw_b = open(vw_path, O_RDONLY); vw_o = open(ov, O_RDONLY);
+  if (vw_b < 0 || vw_o < 0 || fstat(vw_b, &sb) || fstat(vw_o, &so) || !vw_rd(vw_b, bh, 8, 0) || !vw_rd(vw_o, oh, 8, 0))
+    hm_die("HM_WAD_OVERLAY: cannot read HotlineMiami_GL.wad or the overlay");
+  vw_hs = bh[0]; vw_ohs = oh[0]; vw_bsize = sb.st_size; vw_end = sb.st_size + (so.st_size - oh[0]);
+  vw_tab = malloc(vw_hs); u8 *ot = malloc(vw_ohs);
+  if (!vw_rd(vw_b, vw_tab, vw_hs, 0) || !vw_rd(vw_o, ot, vw_ohs, 0)) hm_die("HM_WAD_OVERLAY: short table read");
+  u32 hit = 0;
+  for (u32 i = 0, p = 8; i < bh[1]; i++) {
+    u32 nl; memcpy(&nl, vw_tab + p, 4);
+    const u8 *nm = vw_tab + p + 4; u8 *ent = vw_tab + p + 4 + nl; /* size, offset */
+    for (u32 j = 0, q = 8; j < oh[1]; j++) {
+      u32 ol; memcpy(&ol, ot + q, 4);
+      if (ol == nl && !memcmp(ot + q + 4, nm, nl)) {
+        u32 osz, ooff; memcpy(&osz, ot + q + 4 + ol, 4); memcpy(&ooff, ot + q + 8 + ol, 4);
+        u32 voff = (u32)(vw_bsize + ooff - vw_hs);  /* data at vw_bsize + ooff in the virtual file */
+        memcpy(ent, &osz, 4); memcpy(ent + 4, &voff, 4); hit++;
+        break;
+      }
+      q += 12 + ol;
+    }
+    p += 12 + nl;
+  }
+  free(ot);
+  fprintf(stderr, "wad: %s replaces %u of %u entries\n", ov, hit, bh[1]);
+}
+static ssize_t vw_read(void *c, char *buf, size_t n) {
+  s64 *pos = c; size_t done = 0;
+  while (done < n && *pos < vw_end) {
+    s64 p = *pos; size_t k = n - done; ssize_t r;
+    if (p < vw_hs) { if (k > vw_hs - p) k = vw_hs - p; memcpy(buf + done, vw_tab + p, k); r = k; }
+    else if (p < vw_bsize) { if ((s64)k > vw_bsize - p) k = vw_bsize - p; r = pread(vw_b, buf + done, k, p); }
+    else { if ((s64)k > vw_end - p) k = vw_end - p; r = pread(vw_o, buf + done, k, vw_ohs + (p - vw_bsize)); }
+    if (r <= 0) break;
+    done += r; *pos += r;
+  }
+  return done;
+}
+static int vw_seek(void *c, off64_t *off, int whence) {
+  s64 *pos = c, np = whence == SEEK_SET ? *off : whence == SEEK_CUR ? *pos + *off : vw_end + *off;
+  if (np < 0) return -1;
+  *pos = *off = np; return 0;
+}
+static int vw_close(void *c) { free(c); return 0; }
+static FILE *vw_open(const char *path, const char *mode) {
+  size_t l = strlen(path);
+  if (mode[0] != 'r' || strchr(mode, '+') || l < 19 || strcmp(path + l - 19, "HotlineMiami_GL.wad") || !getenv("HM_WAD_OVERLAY"))
+    return NULL;
+  if (!vw_path[0]) snprintf(vw_path, sizeof vw_path, "%s", path);
+  pthread_once(&vw_once, vw_init);
+  s64 *pos = calloc(1, sizeof *pos);
+  return fopencookie(pos, "rb", (cookie_io_functions_t){ vw_read, NULL, vw_seek, vw_close });
+}
+
 HM_FN(I_fopen) {
-  FILE *f = fopen(P(0), P(1));
+  FILE *f = vw_open(P(0), P(1));
+  if (!f) f = fopen(P(0), P(1));
   if (!f) hm_set_errno(errno);
   u32 h = new_file(f);
   TIO("io: fopen(%s, %s) = %u\n", P(0), P(1), h);

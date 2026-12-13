@@ -112,7 +112,36 @@ impl Image {
             }
         }
 
-        Image { sections, funcs, imports, got_imports, data_imports, entry: file.entry() as u32 }
+        let mut img = Image { sections, funcs, imports, got_imports, data_imports, entry: file.entry() as u32 };
+        img.apply_fixes();
+        img
+    }
+
+    /// Fixes to the game's own code, found by function symbol + byte pattern (GOG and Steam are separate builds).
+    /// Each runs before lifting; a fix whose function is missing is reported, never guessed at another address.
+    fn apply_fixes(&mut self) {
+        // gml::string_upper/lower: std::transform(wstring, back_inserter, short (*)(short)) stores the callback's
+        // short result into a 32-bit wchar_t with movsx, so U+8000..U+FFFF (all Hangul) become 0xFFFFxxxx and draw
+        // as the font's fallback glyph. Windows (16-bit wchar_t) never sign-extends. movsx r32,m16 -> movzx.
+        const TRANSFORM_SS: &str = "_ZSt9transformIN9__gnu_cxx17__normal_iteratorIPKwSbIwSt11char_traitsIwESaIwEEEESt20back_insert_iteratorIS7_EPFssEET0_T_SE_SD_T1_";
+        let Some(f) = self.funcs.iter().find(|f| f.name == TRANSFORM_SS).cloned() else {
+            eprintln!("hmlift: fix wide-case: {} not found", TRANSFORM_SS);
+            return;
+        };
+        let Some(s) = self.sections.iter_mut().find(|s| f.addr >= s.addr && f.addr < s.addr + s.size) else { return };
+        let o = (f.addr - s.addr) as usize;
+        let body = &mut s.data[o..o + f.size as usize];
+        // movsx r32, [ebp+disp8] (0f bf /r, mod 01 rm 101) directly followed by a 32-bit store (89): the result store
+        let mut n = 0;
+        for i in 0..body.len().saturating_sub(4) {
+            if body[i] == 0x0f && body[i + 1] == 0xbf && body[i + 2] & 0xc7 == 0x45 && body[i + 4] == 0x89 {
+                body[i + 1] = 0xb7;
+                n += 1;
+            }
+        }
+        if n != 1 {
+            eprintln!("hmlift: fix wide-case: {} matches in {:#x} (expected 1)", n, f.addr);
+        }
     }
 
     pub fn section_at(&self, addr: u32) -> Option<&Section> {
