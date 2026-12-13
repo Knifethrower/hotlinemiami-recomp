@@ -79,25 +79,6 @@ static void motor_find(void) {
   }
   fclose(f);
 }
-/* HM_RUMBLE_GPIO=<gpio value file>: an on/off motor (TrimUI Smart Pro / Brick under Knulli: gpio227, as
- * Knulli's knulli-rumble drives it); the launcher sets it. Then it is the only rumble output. */
-static int gpio_fd = -2, gpio_state;
-static void gpio_off_at_exit(void) { if (gpio_fd >= 0 && gpio_state && write(gpio_fd, "0", 1) < 0) {} }
-static int gpio_on(void) {
-  if (gpio_fd == -2) {
-    const char *p = getenv("HM_RUMBLE_GPIO");
-    gpio_fd = p && *p ? open(p, O_WRONLY | O_CLOEXEC) : -1;
-    if (p && *p) fprintf(stderr, "hm: pad: rumble gpio %s%s\n", p, gpio_fd < 0 ? " (could not open)" : "");
-    if (gpio_fd >= 0) atexit(gpio_off_at_exit);
-  }
-  return gpio_fd >= 0;
-}
-static void gpio_set(int on) {
-  if (on == gpio_state) return;
-  if (write(gpio_fd, on ? "1" : "0", 1) < 0) {}
-  gpio_state = on;
-}
-
 static void motor_set(u16 s, u16 w, u16 len) {
   if (motor_fd == -2) motor_find();
   if (motor_fd < 0) return;
@@ -138,11 +119,8 @@ static void open_first(void) {
       pad_rumbles = 1;
       fprintf(stderr, "hm: pad: %s\n", SDL_GameControllerName(gc));
       if (getenv("HM_RUMBLE_PROBE")) {   /* test: one short rumble on the active output when the pad opens */
-        if (gpio_on()) { gpio_set(1); usleep(400000); gpio_set(0); fprintf(stderr, "hm: pad: rumble probe gpio\n"); }
-        else {
-          int rc = SDL_GameControllerRumble(gc, 0x8000, 0x8000, 400);
-          fprintf(stderr, "hm: pad: rumble probe rc %d%s%s\n", rc, rc ? ": " : "", rc ? SDL_GetError() : "");
-        }
+        int rc = SDL_GameControllerRumble(gc, 0x8000, 0x8000, 400);
+        fprintf(stderr, "hm: pad: rumble probe rc %d%s%s\n", rc, rc ? ": " : "", rc ? SDL_GetError() : "");
       }
       return;
     }
@@ -380,15 +358,12 @@ int hm_vpad_write(int fd, const void *buf, u32 n, s64 *ret) {
       if (trace < 0) trace = getenv("HM_TRACE_INPUT") != NULL;
       if (trace && (s != last_s || w != last_w))
         fprintf(stderr, "input: rumble strong %u weak %u len %u (%s)\n", s, w, ff_len,
-                gpio_on() ? "gpio" : gc && pad_rumbles ? "pad" : motor_fd >= 0 ? "motor" : "none");
+                gc && pad_rumbles ? "pad" : motor_fd >= 0 ? "motor" : "none");
       last_s = s; last_w = w;
-      if (gpio_on()) gpio_set(s || w);
-      else {
-        if (gc && pad_rumbles) {
-          if (SDL_GameControllerRumble(gc, s, w, s || w ? (ff_len ? ff_len : 1000) : 0) < 0) pad_rumbles = 0;
-        }
-        if (!(gc && pad_rumbles)) motor_set(s, w, ff_len);
+      if (gc && pad_rumbles) {
+        if (SDL_GameControllerRumble(gc, s, w, s || w ? (ff_len ? ff_len : 1000) : 0) < 0) pad_rumbles = 0;
       }
+      if (!(gc && pad_rumbles)) motor_set(s, w, ff_len);
       pthread_mutex_unlock(&lk);
     }
   }

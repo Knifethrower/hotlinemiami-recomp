@@ -38,7 +38,6 @@ fi
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
 export XDG_DATA_HOME="$GAMEDIR/conf"
-export HOME="$GAMEDIR/conf"
 mkdir -p "$XDG_DATA_HOME/HotlineMiami"
 export HM_GAME="$GAMEDIR/gamedata/Hotline"
 
@@ -59,13 +58,6 @@ fi
 [ -f "$CFG" ] || printf '4\r\nwidth=%s\r\nheight=%s\r\nwindowed=0\r\nlanguage=%s\r\nalienware=0\r\nrumble=1\r\nvsync=1\r\ntriggerswap=0\r\njoystick=0' \
   "$DISPLAY_WIDTH" "$DISPLAY_HEIGHT" "${LANGNO:-0}" > "$CFG"
 [ -n "$LANGNO" ] && sed -i "s/language=[0-9]*/language=$LANGNO/" "$CFG"
-
-# TrimUI Smart Pro / Brick: the rumble motor is a GPIO
-case "$(cat /boot/boot/knulli.board 2>/dev/null)" in
-  trimui-smart-pro|trimui-brick)
-    [ -d /sys/class/gpio/gpio227 ] || { echo 227 > /sys/class/gpio/export; echo -n out > /sys/class/gpio/gpio227/direction; }
-    export HM_RUMBLE_GPIO=/sys/class/gpio/gpio227/value ;;
-esac
 
 $GPTOKEYB2 "hotline" &
 pm_platform_helper "$GAMEDIR/bin/hotline"
