@@ -197,7 +197,7 @@ static SDL_AudioDeviceID music_start(const char *path) {
 
 /* ---- progress from setup_log.txt ------------------------------------------------------------------------ */
 
-enum { PH_START, PH_UNPACK, PH_LIFT, PH_COMPILE, PH_LINK, PH_DONE, PH_FAILED };
+enum { PH_START, PH_GAMEFILES, PH_UNPACK, PH_LIFT, PH_COMPILE, PH_LINK, PH_DONE, PH_FAILED };
 typedef struct { int phase, done, total; char fail[160]; } Prog;
 
 static void scan_log(const char *log, long from, Prog *p) {
@@ -209,7 +209,8 @@ static void scan_log(const char *log, long from, Prog *p) {
     char *cr = strpbrk(line, "\r\n");
     if (cr) *cr = 0;
     int d, t;
-    if (!strncmp(line, "Unpacking the build tools", 25)) p->phase = PH_UNPACK;
+    if (!strncmp(line, "Unpacking the game files", 24)) p->phase = PH_GAMEFILES;
+    else if (!strncmp(line, "Unpacking the build tools", 25)) p->phase = PH_UNPACK;
     else if (strstr(line, "hmlift: lifting")) p->phase = PH_LIFT;
     else if (sscanf(line, "hmlift: compiling %d of %d", &d, &t) == 2) { p->phase = PH_COMPILE; p->total = t; p->done = t - d; }
     else if (sscanf(line, "hmlift: compiled %d/%d", &d, &t) == 2) { p->phase = PH_COMPILE; p->done = d; p->total = t; }
@@ -224,6 +225,7 @@ static void scan_log(const char *log, long from, Prog *p) {
 /* Lifting about 10 % of the build, compiling 85 %, linking 5 %. */
 static float fraction(const Prog *p) {
   switch (p->phase) {
+  case PH_GAMEFILES: return .005f;
   case PH_UNPACK: return .01f;
   case PH_LIFT: return .03f;
   case PH_COMPILE: return .10f + (p->total ? .85f * p->done / p->total : 0);
@@ -264,11 +266,18 @@ int main(int argc, char **argv) {
 
   Prog p = { PH_START, 0, 0, "" };
   Uint32 t0 = SDL_GetTicks(), end_at = 0, compile_t0 = 0;
-  int compile_d0 = -1, rc = 0, tick = 0;
+  int compile_d0 = -1, rc = 0, tick = 0, late_loaded = 0;
   while (!stop) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) stop = 1;
     if (tick++ % 2 == 0) {   /* the log every 500 ms */
+      /* from the GOG installer, setup first unpacks the game files: take the logo, font and music once they are there */
+      if (!late_loaded && !font_tex && !stat(wad, &st) && !stat(music, &st)) {   /* once: music_start keeps its file */
+        late_loaded = 1;
+        if (!logo_tex) logo_load(r, wad);
+        if (!font_tex) font_load(r, wad);
+        if (!adev) adev = music_start(music);
+      }
       p = (Prog){ PH_START, 0, 0, "" };
       scan_log(log, from, &p);
       if (p.phase == PH_COMPILE && compile_d0 < 0) { compile_d0 = p.done; compile_t0 = SDL_GetTicks(); }
@@ -310,6 +319,7 @@ int main(int argc, char **argv) {
     Uint32 el = (SDL_GetTicks() - t0) / 1000;
     switch (p.phase) {
     case PH_START: snprintf(line, sizeof line, "STARTING"); break;
+    case PH_GAMEFILES: snprintf(line, sizeof line, "UNPACKING THE GAME FILES"); break;
     case PH_UNPACK: snprintf(line, sizeof line, "UNPACKING THE BUILD TOOLS"); break;
     case PH_LIFT: snprintf(line, sizeof line, "READING THE GAME CODE"); break;
     case PH_COMPILE: snprintf(line, sizeof line, "COMPILING %d / %d", p.done, p.total); break;
