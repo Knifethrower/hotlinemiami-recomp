@@ -45,6 +45,7 @@ fi
 [ "${PIPESTATUS[0]}" = 0 ] || fail "build stopped (see setup_log.txt); run again to resume."
 
 cp "$KIT/lib/libhmrt.so" "$BIN/" || fail "could not copy libhmrt.so"
+sync   # the game and its library are on disk before the kit goes (a power-off here must not leave half files)
 # The kit is only needed for this build: free its space (a rebuild needs the port installed again).
 rm -rf "$WORK" "$KIT" "$KITXZ"
 echo "Build finished." | tee -a "$LOG"

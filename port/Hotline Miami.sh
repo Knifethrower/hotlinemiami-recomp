@@ -41,9 +41,6 @@ export XDG_DATA_HOME="$GAMEDIR/conf"
 mkdir -p "$XDG_DATA_HOME/HotlineMiami"
 export HM_GAME="$GAMEDIR/gamedata/Hotline"
 
-# No right stick: the player aims where they walk (d-pad or stick); hold L1 to keep the aim (strafe)
-[ "${ANALOG_STICKS:-2}" -lt 2 ] && export HM_AIM_MOVE=1
-
 # The game only reads a pad named in hotline.cfg (its original launcher wrote this file)
 LANGNO=$(cat "$PICK" 2>/dev/null | tr -dc 0-9); rm -f "$PICK"
 # 8 = Korean: the fan patch's text sits in the English slot (language=0); conf/korean marks the choice

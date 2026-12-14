@@ -4,6 +4,7 @@ mod image;
 mod ir;
 mod lift;
 mod survey;
+mod thermal;
 
 use std::env;
 

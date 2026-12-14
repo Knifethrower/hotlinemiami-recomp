@@ -5,9 +5,13 @@
 //!
 //! Kit layout: tc/bin/clang (+ lld, static), sysroot/, lib/libhmrt.so.
 //! Progress lines on stdout start with "hmlift:" (for the setup screen).
+//! Heat: jobs are limited and paused near the device's critical temperature (thermal.rs). Power-off safety: every
+//! finished file is on disk before it counts as done, and resume recompiles any object that is not a whole ELF file.
 
 use sha2::{Digest, Sha256};
+use crate::thermal::{sync_all_fs, Heat, Level};
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
@@ -57,6 +61,21 @@ fn mem_available_mb() -> u64 {
         .map(|kb| kb / 1024).unwrap_or(512)
 }
 
+/// A finished object: an ELF file (not empty, not cut off at the header) newer than its IR.
+fn obj_ok(obj: &Path, src: &Path) -> bool {
+    use std::io::Read;
+    let mut h = [0u8; 4];
+    newer(obj, src) && obj.metadata().map(|m| m.len() > 64).unwrap_or(false)
+        && std::fs::File::open(obj).and_then(|mut f| f.read_exact(&mut h)).is_ok() && h == *b"\x7fELF"
+}
+
+/// Put a file's data on disk, then give it its final name.
+fn commit(tmp: &Path, dst: &Path) {
+    if let Ok(f) = std::fs::File::open(tmp) { let _ = f.sync_all(); }
+    std::fs::rename(tmp, dst).unwrap();
+    if let Some(d) = dst.parent() { if let Ok(f) = std::fs::File::open(d) { let _ = f.sync_all(); } }
+}
+
 fn newer(a: &Path, b: &Path) -> bool {
     match (a.metadata().and_then(|m| m.modified()), b.metadata().and_then(|m| m.modified())) {
         (Ok(x), Ok(y)) => x >= y,
@@ -73,6 +92,7 @@ pub fn run(args: &[String]) {
     let work = PathBuf::from(&args[2]);
     let out = PathBuf::from(&args[3]);
     let t0 = Instant::now();
+    let mut heat = Heat::new();
 
     // 1. the player's binary must be the build we support
     let bytes = std::fs::read(&game).unwrap_or_else(|e| die(&format!("cannot read {}: {}", game.display(), e)));
@@ -92,10 +112,18 @@ pub fn run(args: &[String]) {
         let _ = std::fs::remove_dir_all(&gen);
         // a child process: all of the lifter's memory is back before the compile jobs start
         let me = std::env::current_exe().unwrap_or_else(|e| die(&format!("cannot find myself: {}", e)));
-        let st = Command::new(me).arg("gen").arg(&game).arg(&gen).status()
+        let mut child = Command::new(me).arg("gen").arg(&game).arg(&gen).process_group(0).spawn()
             .unwrap_or_else(|e| die(&format!("cannot start the lifter: {}", e)));
+        let pg = child.id() as i32;
+        let st = loop {
+            if let Some(st) = child.try_wait().unwrap() { break st; }
+            heat.apply(&[pg], &say);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        };
         if !st.success() { die("lifting failed"); }
+        sync_all_fs();   // the IR is on disk before the stamp says the lift is done
         std::fs::write(&stamp, &want_stamp).unwrap();
+        sync_all_fs();
     }
     drop(bytes);
     say(&format!("lifted ({:.0} s)", t0.elapsed().as_secs_f32()));
@@ -104,6 +132,9 @@ pub fn run(args: &[String]) {
     // 3. compile
     let objdir = work.join("obj");
     std::fs::create_dir_all(&objdir).unwrap();
+    for e in std::fs::read_dir(&objdir).unwrap().flatten() {   // jobs cut off by a stop or power-off
+        if e.path().to_string_lossy().ends_with(".tmp") { let _ = std::fs::remove_file(e.path()); }
+    }
     let mut srcs: Vec<(PathBuf, u64)> = std::fs::read_dir(&gen).unwrap().flatten()
         .map(|e| e.path())
         .filter(|p| is_ir(p))
@@ -112,7 +143,7 @@ pub fn run(args: &[String]) {
     srcs.sort_by(|a, b| b.1.cmp(&a.1)); // biggest first
     let total = srcs.len();
     let todo: Vec<(PathBuf, u64)> = srcs.into_iter()
-        .filter(|(p, _)| !newer(&objdir.join(obj_name(p)), p)).collect();
+        .filter(|(p, _)| !obj_ok(&objdir.join(obj_name(p)), p)).collect();
     let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) as u64;
     let jobs_env = std::env::var("HMLIFT_JOBS").ok().and_then(|v| v.parse::<u64>().ok());
     let jobs = jobs_env.unwrap_or(cpus) as usize;
@@ -120,6 +151,7 @@ pub fn run(args: &[String]) {
     let avail = std::env::var("HMLIFT_MEM_MB").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or_else(mem_available_mb);
     let budget = avail.saturating_sub(RESERVE_MB + CLANG_TEXT_MB);
     say(&format!("compiling {} of {} files: up to {} jobs in a {} MB memory budget", todo.len(), total, jobs, budget));
+    say(&format!("heat guard: {}", heat.describe()));
 
     let clang = kit.join("tc/bin/clang");
     let sysroot = kit.join("sysroot");
@@ -127,8 +159,12 @@ pub fn run(args: &[String]) {
     let mut queue = todo.into_iter().peekable();
     let mut done = total - queue.len();
     let mut peak_jobs = 0usize;
+    let mut last_heat = Instant::now();
+    let mut lv = heat.apply(&[], &say);
     loop {
-        while running.len() < jobs {
+        // near the critical temperature: one job at a time; at it: none (running ones are paused)
+        let limit = match lv { Level::Cool => jobs, Level::Warm => 1, Level::Hot => 0 };
+        while running.len() < limit {
             let Some((_, size)) = queue.peek() else { break };
             let need = predict_mb(*size);
             let used: u64 = running.iter().map(|r| r.3).sum();
@@ -143,6 +179,7 @@ pub fn run(args: &[String]) {
                 .args(["--target=aarch64-linux-gnu", "-c", "-w", "-march=armv8-a", "-x", "ir", "-"])
                 .stdin(Stdio::piped())
                 .arg("-o").arg(&tmp)
+                .process_group(0)
                 .spawn().unwrap_or_else(|e| die(&format!("cannot start clang: {}", e)));
             let mut stdin = child.stdin.take().unwrap();
             let src2 = src.clone();
@@ -154,23 +191,32 @@ pub fn run(args: &[String]) {
             running.push((child, tmp, obj, need, feeder));
             peak_jobs = peak_jobs.max(running.len());
         }
-        if running.is_empty() { break; }
-        // wait for any job
+        if running.is_empty() && queue.peek().is_none() { break; }
+        // wait for any job, watching the heat (a paused build waits here until the device cools down)
         let mut finished = None;
         while finished.is_none() {
             for (k, (c, _, _, _, _)) in running.iter_mut().enumerate() {
                 if let Some(st) = c.try_wait().unwrap() { finished = Some((k, st)); break; }
             }
-            if finished.is_none() { std::thread::sleep(std::time::Duration::from_millis(200)); }
+            if finished.is_some() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if last_heat.elapsed().as_millis() >= 1000 {
+                last_heat = Instant::now();
+                let pgs: Vec<i32> = running.iter().map(|r| r.0.id() as i32).collect();
+                let was = lv;
+                lv = heat.apply(&pgs, &say);
+                if running.is_empty() && lv != Level::Hot { break; }   // cooled down with nothing running
+                if was == Level::Hot && lv != Level::Hot && running.len() < jobs { break; }
+            }
         }
-        let (k, st) = finished.unwrap();
+        let Some((k, st)) = finished else { continue };
         let (_, tmp, obj, _, feeder) = running.remove(k);
         if let Some(t) = feeder { let _ = t.join(); }
         if !st.success() {
             for (mut c, _, _, _, _) in running { let _ = c.kill(); }
             die(&format!("compile failed: {}", obj.display()));
         }
-        std::fs::rename(&tmp, &obj).unwrap(); // only complete objects count on resume
+        commit(&tmp, &obj); // only complete objects, on disk, count on resume
         done += 1;
         say(&format!("compiled {}/{}", done, total));
         let _ = std::fs::write(work.join("progress.json"),
@@ -196,7 +242,7 @@ pub fn run(args: &[String]) {
         .arg("-o").arg(&tmp_out)
         .status().unwrap_or_else(|e| die(&format!("cannot start the linker: {}", e)));
     if !st.success() { die("link failed"); }
-    std::fs::rename(&tmp_out, &out).unwrap();
+    commit(&tmp_out, &out);
     let _ = std::fs::write(work.join("progress.json"), "{\"stage\":\"done\"}\n");
     say(&format!("done in {:.0} s: {}", t0.elapsed().as_secs_f32(), out.display()));
 }

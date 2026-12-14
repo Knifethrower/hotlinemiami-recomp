@@ -105,6 +105,9 @@ static int text_w(const char *s, float sc) {
 }
 static void text(SDL_Renderer *r, const char *s, int cx, int y, float sc, u8 cr, u8 cg, u8 cb) {
   if (!font_tex) return;
+  int ow, oh;   /* any line wider than the screen is shrunk to fit (square and narrow screens) */
+  SDL_GetRendererOutputSize(r, &ow, &oh);
+  if (text_w(s, sc) > ow * .94f) sc *= ow * .94f / text_w(s, sc);
   SDL_SetTextureColorMod(font_tex, cr, cg, cb);
   float x = cx - text_w(s, sc) / 2.f;
   for (; *s; s++) {
@@ -196,7 +199,7 @@ static SDL_AudioDeviceID music_start(const char *path) {
 /* ---- progress from setup_log.txt ------------------------------------------------------------------------ */
 
 enum { PH_START, PH_GAMEFILES, PH_UNPACK, PH_LIFT, PH_COMPILE, PH_LINK, PH_DONE, PH_FAILED };
-typedef struct { int phase, done, total; char fail[160]; } Prog;
+typedef struct { int phase, done, total, hot; char fail[160]; } Prog;   /* hot: C while the build waits to cool */
 
 static void scan_log(const char *log, long from, Prog *p) {
   FILE *f = fopen(log, "rb");
@@ -207,7 +210,9 @@ static void scan_log(const char *log, long from, Prog *p) {
     char *cr = strpbrk(line, "\r\n");
     if (cr) *cr = 0;
     int d, t;
-    if (!strncmp(line, "Unpacking the game files", 24)) p->phase = PH_GAMEFILES;
+    if (sscanf(line, "hmlift: cooling down: %d C", &d) == 1) p->hot = d > 0 ? d : 1;
+    else if (strstr(line, "hmlift: cooled down")) p->hot = 0;
+    else if (!strncmp(line, "Unpacking the game files", 24)) p->phase = PH_GAMEFILES;
     else if (!strncmp(line, "Unpacking the build tools", 25)) p->phase = PH_UNPACK;
     else if (strstr(line, "hmlift: lifting")) p->phase = PH_LIFT;
     else if (sscanf(line, "hmlift: compiling %d of %d", &d, &t) == 2) { p->phase = PH_COMPILE; p->total = t; p->done = t - d; }
@@ -295,7 +300,7 @@ int main(int argc, char **argv) {
   font_load(r, wad);
   SDL_AudioDeviceID adev = music_start(music);
 
-  Prog p = { PH_START, 0, 0, "" };
+  Prog p = { PH_START, 0, 0, 0, "" };
   Uint32 t0 = SDL_GetTicks(), end_at = 0, compile_t0 = 0;
   int compile_d0 = -1, rc = 0, tick = 0, late_loaded = 0;
   while (!stop) {
@@ -323,7 +328,7 @@ int main(int argc, char **argv) {
         if (!font_tex) font_load(r, wad);
         if (!adev) adev = music_start(music);
       }
-      p = (Prog){ PH_START, 0, 0, "" };
+      p = (Prog){ PH_START, 0, 0, 0, "" };
       scan_log(log, from, &p);
       if (p.phase == PH_COMPILE && compile_d0 < 0) { compile_d0 = p.done; compile_t0 = SDL_GetTicks(); }
       if (!end_at && p.phase == PH_DONE) {
@@ -338,7 +343,8 @@ int main(int argc, char **argv) {
     /* layout from the output size: logo in the upper part, then status, bar, details */
     SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
     SDL_RenderClear(r);
-    float sc = wh / 480.f;
+    float sc = wh / 480.f;   /* text scale from a 640x480 layout; narrower screens (720x720) by their width */
+    if (ww / 640.f < sc) sc = ww / 640.f;
     if (logo_tex) {
       float s = (ww * .78f) / logo_w;
       if (logo_h * s > wh * .42f) s = wh * .42f / logo_h;
@@ -391,6 +397,7 @@ int main(int argc, char **argv) {
     case PH_DONE: snprintf(line, sizeof line, "STARTING HOTLINE MIAMI"); break;
     default: snprintf(line, sizeof line, "%s", p.fail[0] ? p.fail : "SEE SETUP_LOG.TXT"); break;
     }
+    if (p.hot && p.phase < PH_DONE) snprintf(line, sizeof line, "DEVICE AT %d C: WAITING FOR IT TO COOL DOWN", p.hot);
     text(r, line, ww / 2, by + bh + (int)(14 * sc), sc * .8f, 255, 255, 255);
     if (p.phase == PH_COMPILE && compile_d0 >= 0 && p.done - compile_d0 >= 3) {
       float per = (SDL_GetTicks() - compile_t0) / 1000.f / (p.done - compile_d0);
