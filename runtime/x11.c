@@ -180,7 +180,56 @@ static void gl_stats(void) {
   fprintf(stderr, "gl-stats: frame %u draws cg %u ff %u, back buffer %ux%u lit %u/%u\n", frames, hm_draws_cg, hm_draws_ff, w, h, lit, total);
   hm_draws_cg = hm_draws_ff = 0;
 }
-HM_FN(I_glXSwapBuffers) { gl_stats(); SDL_GL_SwapWindow(win); RET32(0); }
+/* Window alpha: the game blends into the window and leaves alpha below 1 there. On some handhelds (TrimUI Smart Pro
+ * under Knulli: SDL "mali" driver, the window has 8 alpha bits even when none are asked for) the display layer blends
+ * the window with that alpha, so the panel shows black while a screenshot of the same frame looks right. Before every
+ * swap (GLES only), alpha is set to 1 over the whole window with an alpha-only clear; the state it touches is saved and
+ * restored. HM_ALPHA_CHECK=1 logs every 300th frame how many pixels of the middle row are not opaque, before and after.
+ * Found in the Psychonauts port (same device, same fix). */
+static void gl_opaque(void) {
+  extern int hm_gles;
+  if (!hm_gles) return;
+  static void (*cm)(u8, u8, u8, u8), (*cc)(float, float, float, float), (*clr)(u32), (*gb)(u32, u8 *),
+      (*gf)(u32, float *), (*gi)(u32, s32 *), (*en)(u32), (*dis)(u32), (*bf)(u32, u32),
+      (*rp)(s32, s32, s32, s32, u32, u32, void *);
+  static u8 (*ise)(u32);
+  static int chk = -1;
+  static u32 fr;
+  if (!cm) {
+    cm = SDL_GL_GetProcAddress("glColorMask"); cc = SDL_GL_GetProcAddress("glClearColor");
+    clr = SDL_GL_GetProcAddress("glClear"); gb = SDL_GL_GetProcAddress("glGetBooleanv");
+    gf = SDL_GL_GetProcAddress("glGetFloatv"); gi = SDL_GL_GetProcAddress("glGetIntegerv");
+    en = SDL_GL_GetProcAddress("glEnable"); dis = SDL_GL_GetProcAddress("glDisable");
+    bf = SDL_GL_GetProcAddress("glBindFramebuffer"); ise = SDL_GL_GetProcAddress("glIsEnabled");
+    rp = SDL_GL_GetProcAddress("glReadPixels");
+    chk = getenv("HM_ALPHA_CHECK") != NULL;
+  }
+  u8 m[4], sc = ise(0x0C11 /* SCISSOR_TEST */);
+  float c[4];
+  s32 fb = 0;
+  gb(0x0C23 /* COLOR_WRITEMASK */, m); gf(0x0C22 /* COLOR_CLEAR_VALUE */, c); gi(0x8CA6 /* FRAMEBUFFER_BINDING */, &fb);
+  if (fb) bf(0x8D40 /* FRAMEBUFFER */, 0);
+  if (sc) dis(0x0C11);
+  int w = 0, h = 0, probe = chk && ++fr % 300 == 0;
+  u32 before = 0, after = 0;
+  static u8 row[4096 * 4];
+  if (probe) {
+    SDL_GL_GetDrawableSize(win, &w, &h);
+    if (w > 4096) w = 4096;
+    rp(0, h / 2, w, 1, 0x1908 /* RGBA */, 0x1401 /* UNSIGNED_BYTE */, row);
+    for (int i = 0; i < w; i++) before += row[4 * i + 3] != 255;
+  }
+  cm(0, 0, 0, 1); cc(0, 0, 0, 1); clr(0x4000 /* COLOR_BUFFER_BIT */);
+  if (probe) {
+    rp(0, h / 2, w, 1, 0x1908, 0x1401, row);
+    for (int i = 0; i < w; i++) after += row[4 * i + 3] != 255;
+    fprintf(stderr, "hm: alpha check: %u of %d pixels not opaque before, %u after\n", before, w, after);
+  }
+  cm(m[0], m[1], m[2], m[3]); cc(c[0], c[1], c[2], c[3]);
+  if (sc) en(0x0C11);
+  if (fb) bf(0x8D40, (u32)fb);
+}
+HM_FN(I_glXSwapBuffers) { gl_stats(); gl_opaque(); SDL_GL_SwapWindow(win); RET32(0); }
 
 /* ---- keyboard: X keysyms <-> SDL keycodes ----------------------------------------------------------- */
 
