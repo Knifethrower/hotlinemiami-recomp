@@ -117,7 +117,7 @@ impl Image {
         img
     }
 
-    /// Fixes to the game's own code, found by function symbol + byte pattern.
+    /// Fixes to the game's own code, found by function symbol + byte pattern (GOG and Steam are separate builds).
     /// Each runs before lifting; a fix whose function is missing is reported, never guessed at another address.
     fn apply_fixes(&mut self) {
         // gml::string_upper/lower: std::transform(wstring, back_inserter, short (*)(short)) stores the callback's

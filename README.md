@@ -1,6 +1,6 @@
 # Hotline Miami for PortMaster: on-device static recompilation
 
-Hotline Miami's GOG Linux version is a 32-bit x86 program. This project turns the player's own copy into a
+Hotline Miami's Linux version (GOG or Steam) is a 32-bit x86 program. This project turns the player's own copy into a
 native aarch64 program on the handheld itself: the first launch of the PortMaster port lifts the game binary to LLVM
 IR and compiles and links it there with a kit carried by the port. No game code, lifted or compiled, is in this
 repository or in the port; everything game-specific is made on the device from the player's files.
@@ -8,7 +8,7 @@ repository or in the port; everything game-specific is made on the device from t
 | Folder | What |
 |--|--|
 | `lifter/` | `hmlift` (Rust): x86 decoder and lifter to LLVM IR, plus `hmlift build`, the on-device build driver (memory-aware parallel compile, resumable, then link) |
-| `runtime/` | `libhmrt.so` (C): what the game imports. libc/libstdc++/pthread thunks, an SDL2 window, OpenGL 1.x and the game's Cg shaders on GLES 2, OpenAL on SDL audio with stb_vorbis, the joystick and rumble devices the game opens |
+| `runtime/` | `libhmrt.so` (C): what the game imports. libc/libstdc++/pthread thunks, an SDL2 window, OpenGL 1.x and the game's Cg shaders on GLES 2, OpenAL on SDL audio with stb_vorbis, the joystick and rumble devices the game opens, and offline Steam API stubs for the Steam build |
 | `splash/` | `hmsplash`: the progress screen shown during the first-launch build (logo, font and music read from the player's game files) |
 | `port/` | the PortMaster launcher and the first-launch `setup` script |
 | `tools/` | build scripts for the kit compiler, the kit and the splash |
@@ -54,7 +54,7 @@ bash tools/build_lifter_a64.sh    # ~/hotline/target/{release,aarch64-unknown-li
 ### 5. Kit compiler (clang + lld 18.1.8)
 
 The compiler is trained on the work it does on the device: compiling the lifted game. Training needs the game's Linux
-binary (`Hotline` from the GOG version); the profile holds only clang's own counters.
+binary (`Hotline` from the GOG or Steam version); the profile holds only clang's own counters.
 
 ```bash
 mkdir -p ~/src && curl -fsSL https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/llvm-project-18.1.8.src.tar.xz | tar -xJ -C ~/src
