@@ -16,10 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
-/// sha256 of the Linux builds this lifter and runtime are made for.
-pub const SUPPORTED: [(&str, &str); 2] = [
+/// sha256 of the Linux build this lifter and runtime are made for.
+pub const SUPPORTED: [(&str, &str); 1] = [
     ("e20f21bfac04ed3fc2c1a2edfb3b2b729141efa7667d1dcaafc557676280e52b", "GOG"),
-    ("6f04412d013dbffea0aaf3fbe8501799020a4da259a5817c276502fc2dca47e2", "Steam"),
 ];
 const RESERVE_MB: u64 = 80; // left for the rest of the system while compiling
 /// clang's code pages, shared by all jobs (static clang: ~40 MB resident per job, counted once).
@@ -99,7 +98,7 @@ pub fn run(args: &[String]) {
     let hash = format!("{:x}", Sha256::digest(&bytes));
     let build = SUPPORTED.iter().find(|(h, _)| *h == hash).map(|(_, n)| *n);
     if build.is_none() && std::env::var_os("HMLIFT_ANY_BINARY").is_none() {
-        die(&format!("{} is not the GOG or Steam Linux build (sha256 {})", game.display(), hash));
+        die(&format!("{} is not the GOG Linux build (sha256 {})", game.display(), hash));
     }
     say(&format!("game binary verified ({} Linux build)", build.unwrap_or("unknown")));
 

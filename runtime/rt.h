@@ -54,8 +54,7 @@ void hm_run_atexit(u32 esp);
 int hm_vformat(char *out, u32 n, const char *fmt, u32 ap);
 char *hm_vformat_alloc(const char *fmt, u32 ap, int *len);
 
-/* Game addresses the runtime needs, looked up by name in the binary's symbol tables at load (hm_load_image),
- * so the GOG and Steam Linux builds both work. */
+/* Game addresses the runtime needs, looked up by name in the binary's symbol tables at load (hm_load_image). */
 typedef struct {
   u32 main;
   u32 empty_rep, wempty_rep;            /* std::string / std::wstring ::_Rep::_S_empty_rep_storage */

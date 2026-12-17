@@ -1,12 +1,3 @@
-SteamAPI_Init
-SteamAPI_RegisterCallResult
-SteamAPI_RunCallbacks
-SteamAPI_Shutdown
-SteamAPI_UnregisterCallResult
-SteamClient
-SteamFriends
-SteamUser
-SteamUserStats
 XCloseDisplay
 XCreateBitmapFromData
 XCreateColormap

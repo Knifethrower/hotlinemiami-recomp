@@ -42,7 +42,10 @@ if [ ! -f "$KIT/.unpacked" ]; then
 fi
 
 "$KIT/bin/hmlift" build "$KIT" "$GAMEDIR/gamedata/Hotline" "$WORK" "$BIN/hotline" 2>&1 | tee -a "$LOG"
-[ "${PIPESTATUS[0]}" = 0 ] || fail "build stopped (see setup_log.txt); run again to resume."
+if [ "${PIPESTATUS[0]}" != 0 ]; then
+  tail -n 1 "$LOG" | grep -q "is not the GOG Linux build" && fail "gamedata/Hotline is not the GOG version: delete it and add the GOG installer."
+  fail "build stopped (see setup_log.txt); run again to resume."
+fi
 
 cp "$KIT/lib/libhmrt.so" "$BIN/" || fail "could not copy libhmrt.so"
 sync   # the game and its library are on disk before the kit goes (a power-off here must not leave half files)
